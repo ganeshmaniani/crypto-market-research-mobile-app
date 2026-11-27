@@ -1,25 +1,31 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../data/models/chart_point_model.dart';
 import '../providers/chart_provider.dart';
 
-class CoinPriceChart extends ConsumerWidget {
+class CoinPriceChart extends StatelessWidget {
   const CoinPriceChart({
     super.key,
-    required this.coinId,
+    required this.selectedPeriod,
+    required this.isLoading,
+    required this.errorMessage,
+    required this.points,
+    required this.onSelectPeriod,
+    required this.onRetry,
   });
 
-  final String coinId;
+  final ChartPeriod selectedPeriod;
+  final bool isLoading;
+  final String? errorMessage;
+  final List<ChartPoint> points;
+  final ValueChanged<ChartPeriod> onSelectPeriod;
+  final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selectedPeriod = ref.watch(selectedChartPeriodProvider);
-    final chartAsync = ref.watch(selectedCoinChartProvider(coinId));
-
+  Widget build(BuildContext context) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -46,11 +52,7 @@ class CoinPriceChart extends ConsumerWidget {
                         label: Text(period.label),
                         selected: isSelected,
                         showCheckmark: false,
-                        onSelected: (_) {
-                          ref
-                              .read(selectedChartPeriodProvider.notifier)
-                              .selectPeriod(period);
-                        },
+                        onSelected: (_) => onSelectPeriod(period),
                         selectedColor: AppColors.primary,
                         backgroundColor: AppColors.background,
                         side: BorderSide(
@@ -78,65 +80,64 @@ class CoinPriceChart extends ConsumerWidget {
             const SizedBox(height: 16),
             SizedBox(
               height: 220,
-              child: chartAsync.when(
-                loading: () => const Center(
-                  child: CircularProgressIndicator(),
-                ),
-                error: (error, _) => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        error.toString(),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: () {
-                          ref
-                              .read(
-                                coinChartProvider(
-                                  (coinId: coinId, period: selectedPeriod),
-                                ).notifier,
-                              )
-                              .refresh();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                        ),
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-                data: (points) {
-                  if (points.isEmpty) {
-                    return const Center(
-                      child: Text(
-                        'No chart data available',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    );
-                  }
-                  return _PriceLineChart(
-                    points: points,
-                    isIntraday: selectedPeriod == ChartPeriod.oneDay,
-                  );
-                },
-              ),
+              child: _buildChartContent(),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildChartContent() {
+    if (isLoading) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
+
+    if (errorMessage != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              errorMessage!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: onRetry,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (points.isEmpty) {
+      return const Center(
+        child: Text(
+          'No chart data available',
+          style: TextStyle(
+            fontSize: 14,
+            color: AppColors.textSecondary,
+          ),
+        ),
+      );
+    }
+
+    return _PriceLineChart(
+      points: points,
+      isIntraday: selectedPeriod == ChartPeriod.oneDay,
     );
   }
 }

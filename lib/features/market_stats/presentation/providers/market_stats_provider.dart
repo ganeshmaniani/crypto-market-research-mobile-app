@@ -1,29 +1,23 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/di/injection.dart';
-import '../../data/models/market_stats_model.dart';
+import '../../../../core/providers/core_providers.dart';
+import '../../data/datasources/market_stats_remote_datasource.dart';
+import '../../data/repositories/market_stats_repository_impl.dart';
+import '../../domain/repositories/market_stats_repository.dart';
+import '../../domain/usecases/get_market_stats_usecase.dart';
 
-class MarketStatsNotifier extends AsyncNotifier<MarketStats> {
-  @override
-  Future<MarketStats> build() {
-    return ref.watch(getMarketStatsUseCaseProvider)();
-  }
+final marketStatsRemoteDataSourceProvider =
+    Provider<MarketStatsRemoteDataSource>((ref) {
+  final apiService = ref.watch(apiServiceProvider);
+  return MarketStatsRemoteDataSourceImpl(apiService: apiService);
+});
 
-  Future<void> refresh() async {
-    if (state.hasError || !state.hasValue) {
-      state = const AsyncLoading();
-    }
+final marketStatsRepositoryProvider = Provider<MarketStatsRepository>((ref) {
+  return MarketStatsRepositoryImpl(
+    remoteDataSource: ref.watch(marketStatsRemoteDataSourceProvider),
+  );
+});
 
-    final nextState = await AsyncValue.guard(
-      () => ref.read(getMarketStatsUseCaseProvider)(),
-    );
-    if (!ref.mounted) return;
-    state = nextState;
-  }
-}
-
-final marketStatsProvider =
-    AsyncNotifierProvider<MarketStatsNotifier, MarketStats>(
-  MarketStatsNotifier.new,
-  retry: noAutoRetry,
-);
+final getMarketStatsUseCaseProvider = Provider<GetMarketStatsUseCase>((ref) {
+  return GetMarketStatsUseCase(ref.watch(marketStatsRepositoryProvider));
+});

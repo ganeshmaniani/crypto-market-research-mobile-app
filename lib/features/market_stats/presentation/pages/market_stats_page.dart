@@ -3,17 +3,56 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../core/widgets/error_retry_view.dart';
 import '../../data/models/market_stats_model.dart';
 import '../providers/market_stats_provider.dart';
 import '../widgets/market_stat_card.dart';
 
-class MarketStatsPage extends ConsumerWidget {
+class MarketStatsPage extends ConsumerStatefulWidget {
   const MarketStatsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(marketStatsProvider);
+  ConsumerState<MarketStatsPage> createState() => _MarketStatsPageState();
+}
 
+class _MarketStatsPageState extends ConsumerState<MarketStatsPage> {
+  bool _isLoading = true;
+  String? _errorMessage;
+  MarketStats? _stats;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMarketStats();
+  }
+
+  Future<void> _loadMarketStats({bool showLoader = true}) async {
+    setState(() {
+      if (showLoader) {
+        _isLoading = true;
+      }
+      _errorMessage = null;
+    });
+
+    try {
+      final useCase = ref.read(getMarketStatsUseCaseProvider);
+      final data = await useCase();
+      if (!mounted) return;
+      setState(() {
+        _stats = data;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Market Statistics'),
@@ -22,59 +61,35 @@ class MarketStatsPage extends ConsumerWidget {
         children: [
           const Divider(height: 1),
           Expanded(
-            child: statsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(),
-              ),
-              error: (error, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.error_outline,
-                        size: 40,
-                        color: AppColors.negative,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        error.toString(),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: () {
-                          ref.read(marketStatsProvider.notifier).refresh();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                        ),
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              data: (stats) => RefreshIndicator(
-                color: AppColors.primary,
-                onRefresh: () =>
-                    ref.read(marketStatsProvider.notifier).refresh(),
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(16),
-                  child: _MarketStatsContent(stats: stats),
-                ),
-              ),
-            ),
+            child: _buildBody(),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
+
+    final stats = _stats;
+    if (_errorMessage != null || stats == null) {
+      return ErrorRetryView(
+        message: _errorMessage ?? 'Unable to load market statistics.',
+        onRetry: _loadMarketStats,
+      );
+    }
+
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: () => _loadMarketStats(showLoader: false),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        child: _MarketStatsContent(stats: stats),
       ),
     );
   }

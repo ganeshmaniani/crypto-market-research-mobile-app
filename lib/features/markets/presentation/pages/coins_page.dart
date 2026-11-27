@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/widgets/error_retry_view.dart';
 import '../../../coin_details/presentation/pages/coin_details_page.dart';
+import '../../../watchlist/presentation/providers/watchlist_provider.dart';
+import '../../data/models/coin_model.dart';
 import '../providers/coins_provider.dart';
 import '../widgets/coin_list_item.dart';
 
@@ -14,13 +17,23 @@ class CoinsPage extends ConsumerStatefulWidget {
 }
 
 class _CoinsPageState extends ConsumerState<CoinsPage> {
-  late final TextEditingController _searchController;
+  final TextEditingController _searchController = TextEditingController();
+
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<Coin> _coins = const [];
+
+  String _query = '';
+  CoinFilterOption _filterBy = CoinFilterOption.all;
+  CoinSortOption _sortBy = CoinSortOption.marketCap;
+  bool _ascending = false;
 
   @override
   void initState() {
     super.initState();
-    _searchController = TextEditingController(
-      text: ref.read(coinSearchSortProvider).query,
+    _loadCoins();
+    Future<void>.microtask(
+      () => ref.read(watchlistProvider.notifier).loadWatchlist(),
     );
   }
 
@@ -30,22 +43,59 @@ class _CoinsPageState extends ConsumerState<CoinsPage> {
     super.dispose();
   }
 
+  Future<void> _loadCoins({bool showLoader = true}) async {
+    setState(() {
+      if (showLoader) {
+        _isLoading = true;
+      }
+      _errorMessage = null;
+    });
+
+    try {
+      final useCase = ref.read(getCoinsUseCaseProvider);
+      final data = await useCase();
+      if (!mounted) return;
+      setState(() {
+        _coins = data;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = error.toString();
+      });
+    }
+  }
+
   void _clearSearch() {
     _searchController.clear();
-    ref.read(coinSearchSortProvider.notifier).clearQuery();
+    setState(() {
+      _query = '';
+    });
   }
 
   void _resetAllFilters() {
     _searchController.clear();
-    ref.read(coinSearchSortProvider.notifier).reset();
+    setState(() {
+      _query = '';
+      _filterBy = CoinFilterOption.all;
+      _sortBy = CoinSortOption.marketCap;
+      _ascending = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final coinsAsync = ref.watch(filteredCoinsProvider);
-    final searchSort = ref.watch(coinSearchSortProvider);
-    final hasActiveFilters = searchSort.query.isNotEmpty ||
-        searchSort.filterBy != CoinFilterOption.all;
+    final hasActiveFilters =
+        _query.isNotEmpty || _filterBy != CoinFilterOption.all;
+    final filteredCoins = filterAndSortCoins(
+      _coins,
+      query: _query,
+      filterBy: _filterBy,
+      sortBy: _sortBy,
+      ascending: _ascending,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -59,7 +109,9 @@ class _CoinsPageState extends ConsumerState<CoinsPage> {
             child: TextField(
               controller: _searchController,
               onChanged: (value) {
-                ref.read(coinSearchSortProvider.notifier).setQuery(value);
+                setState(() {
+                  _query = value;
+                });
               },
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
@@ -68,7 +120,7 @@ class _CoinsPageState extends ConsumerState<CoinsPage> {
                   Icons.search,
                   color: AppColors.textSecondary,
                 ),
-                suffixIcon: searchSort.query.isNotEmpty
+                suffixIcon: _query.isNotEmpty
                     ? IconButton(
                         tooltip: 'Clear search',
                         onPressed: _clearSearch,
@@ -99,116 +151,97 @@ class _CoinsPageState extends ConsumerState<CoinsPage> {
             ),
           ),
           _FilterBar(
-            selectedFilter: searchSort.filterBy,
+            selectedFilter: _filterBy,
             onSelectFilter: (option) {
-              ref.read(coinSearchSortProvider.notifier).setFilterOption(option);
+              setState(() {
+                _filterBy = option;
+              });
             },
           ),
           _SortBar(
-            selectedSort: searchSort.sortBy,
-            ascending: searchSort.ascending,
+            selectedSort: _sortBy,
+            ascending: _ascending,
             onSelectSort: (option) {
-              ref.read(coinSearchSortProvider.notifier).setSortOption(option);
+              setState(() {
+                _sortBy = option;
+              });
             },
             onToggleDirection: () {
-              ref.read(coinSearchSortProvider.notifier).toggleSortDirection();
+              setState(() {
+                _ascending = !_ascending;
+              });
             },
           ),
           const Divider(height: 1),
           Expanded(
-            child: coinsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(),
-              ),
-              error: (error, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.error_outline,
-                        size: 40,
-                        color: AppColors.negative,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        error.toString(),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: () {
-                          ref.read(coinsProvider.notifier).refresh();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                        ),
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              data: (coins) => RefreshIndicator(
-                color: AppColors.primary,
-                onRefresh: () => ref.read(coinsProvider.notifier).refresh(),
-                child: coins.isEmpty
-                    ? ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: [
-                          const SizedBox(height: 100),
-                          const Center(
-                            child: Text(
-                              'No coins found',
-                              style: TextStyle(
-                                fontSize: 15,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ),
-                          if (hasActiveFilters) ...[
-                            const SizedBox(height: 8),
-                            Center(
-                              child: TextButton(
-                                onPressed: _resetAllFilters,
-                                child: const Text('Clear filters'),
-                              ),
-                            ),
-                          ],
-                        ],
-                      )
-                    : ListView.separated(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        itemCount: coins.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final coin = coins[index];
-                          return CoinListItem(
-                            coin: coin,
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      CoinDetailsPage(coinId: coin.id),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-              ),
-            ),
+            child: _buildBody(filteredCoins, hasActiveFilters),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildBody(List<Coin> coins, bool hasActiveFilters) {
+    if (_isLoading) {
+      return const Center(
+        child: CircularProgressIndicator(),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return ErrorRetryView(
+        message: _errorMessage!,
+        onRetry: _loadCoins,
+      );
+    }
+
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: () => _loadCoins(showLoader: false),
+      child: coins.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                const SizedBox(height: 100),
+                const Center(
+                  child: Text(
+                    'No coins found',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+                if (hasActiveFilters) ...[
+                  const SizedBox(height: 8),
+                  Center(
+                    child: TextButton(
+                      onPressed: _resetAllFilters,
+                      child: const Text('Clear filters'),
+                    ),
+                  ),
+                ],
+              ],
+            )
+          : ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              itemCount: coins.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final coin = coins[index];
+                return CoinListItem(
+                  coin: coin,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => CoinDetailsPage(coinId: coin.id),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
     );
   }
 }

@@ -1,51 +1,82 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/di/injection.dart';
-import '../../../markets/data/models/coin_model.dart';
-import '../../../markets/presentation/providers/coins_provider.dart';
+import '../../../../core/providers/core_providers.dart';
+import '../../data/datasources/watchlist_local_datasource.dart';
+import '../../data/repositories/watchlist_repository_impl.dart';
+import '../../domain/repositories/watchlist_repository.dart';
+import '../../domain/usecases/get_watchlist_usecase.dart';
+import '../../domain/usecases/save_watchlist_usecase.dart';
 
-class WatchlistNotifier extends AsyncNotifier<List<String>> {
+final watchlistLocalDataSourceProvider =
+    Provider<WatchlistLocalDataSource>((ref) {
+  final sharedPref = ref.watch(sharedPrefServiceProvider);
+  return WatchlistLocalDataSourceImpl(sharedPrefService: sharedPref);
+});
+
+final watchlistRepositoryProvider = Provider<WatchlistRepository>((ref) {
+  return WatchlistRepositoryImpl(
+    localDataSource: ref.watch(watchlistLocalDataSourceProvider),
+  );
+});
+
+final getWatchlistUseCaseProvider = Provider<GetWatchlistUseCase>((ref) {
+  return GetWatchlistUseCase(ref.watch(watchlistRepositoryProvider));
+});
+
+final saveWatchlistUseCaseProvider = Provider<SaveWatchlistUseCase>((ref) {
+  return SaveWatchlistUseCase(ref.watch(watchlistRepositoryProvider));
+});
+
+class WatchlistNotifier extends Notifier<List<String>> {
+  bool _hasLoaded = false;
+
   @override
-  Future<List<String>> build() {
-    return ref.watch(getWatchlistUseCaseProvider)();
+  List<String> build() => const [];
+
+  Future<void> loadWatchlist({bool forceRefresh = false}) async {
+    if (_hasLoaded && !forceRefresh) return;
+    final ids = await ref.read(getWatchlistUseCaseProvider)();
+    if (!ref.mounted) return;
+    _hasLoaded = true;
+    state = ids;
   }
 
   Future<void> addCoin(String coinId) async {
     final normalizedId = coinId.trim();
     if (normalizedId.isEmpty) return;
 
-    final current = state.value ?? await future;
-    if (!ref.mounted || current.contains(normalizedId)) return;
+    await loadWatchlist();
+    if (!ref.mounted || state.contains(normalizedId)) return;
 
-    final updated = [...current, normalizedId];
+    final updated = [...state, normalizedId];
     await ref.read(saveWatchlistUseCaseProvider)(updated);
     if (!ref.mounted) return;
 
-    state = AsyncData(updated);
+    state = updated;
   }
 
   Future<void> removeCoin(String coinId) async {
     final normalizedId = coinId.trim();
     if (normalizedId.isEmpty) return;
 
-    final current = state.value ?? await future;
-    if (!ref.mounted || !current.contains(normalizedId)) return;
+    await loadWatchlist();
+    if (!ref.mounted || !state.contains(normalizedId)) return;
 
-    final updated = current.where((id) => id != normalizedId).toList();
+    final updated = state.where((id) => id != normalizedId).toList();
     await ref.read(saveWatchlistUseCaseProvider)(updated);
     if (!ref.mounted) return;
 
-    state = AsyncData(updated);
+    state = updated;
   }
 
   Future<void> toggleCoin(String coinId) async {
     final normalizedId = coinId.trim();
     if (normalizedId.isEmpty) return;
 
-    final current = state.value ?? await future;
+    await loadWatchlist();
     if (!ref.mounted) return;
 
-    if (current.contains(normalizedId)) {
+    if (state.contains(normalizedId)) {
       await removeCoin(normalizedId);
     } else {
       await addCoin(normalizedId);
@@ -53,29 +84,11 @@ class WatchlistNotifier extends AsyncNotifier<List<String>> {
   }
 }
 
-final watchlistProvider =
-    AsyncNotifierProvider<WatchlistNotifier, List<String>>(
+final watchlistProvider = NotifierProvider<WatchlistNotifier, List<String>>(
   WatchlistNotifier.new,
 );
 
 final isCoinWatchlistedProvider = Provider.family<bool, String>((ref, coinId) {
-  final ids = ref.watch(watchlistProvider).value ?? const <String>[];
+  final ids = ref.watch(watchlistProvider);
   return ids.contains(coinId);
-});
-
-final watchlistCoinsProvider = Provider<AsyncValue<List<Coin>>>((ref) {
-  final coinsAsync = ref.watch(coinsProvider);
-  final watchlistAsync = ref.watch(watchlistProvider);
-
-  if (watchlistAsync.isLoading && !watchlistAsync.hasValue) {
-    return const AsyncLoading();
-  }
-  if (watchlistAsync.hasError && !watchlistAsync.hasValue) {
-    return AsyncError(watchlistAsync.error!, watchlistAsync.stackTrace!);
-  }
-
-  final savedIds = (watchlistAsync.value ?? const <String>[]).toSet();
-  return coinsAsync.whenData(
-    (coins) => coins.where((coin) => savedIds.contains(coin.id)).toList(),
-  );
 });
