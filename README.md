@@ -105,7 +105,7 @@ flutter run
 ```
 
 - Android emulator connects to `http://10.0.2.2:3000/api`.
-- iOS simulator / desktop connects to `http://localhost:3000/api`.
+- iOS simulator connects to `http://localhost:3000/api`.
 - For a physical phone on the same Wi-Fi, pass your machine's LAN IP:
 
 ```bash
